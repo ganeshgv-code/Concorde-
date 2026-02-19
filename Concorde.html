@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Concorde Junior Pilot</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <style>
+        body { margin: 0; overflow: hidden; touch-action: none; font-family: 'sans-serif'; }
+        #canvas-container { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 1; }
+        #ui-layer { position: relative; z-index: 10; height: 100vh; pointer-events: none; }
+        .interactive { pointer-events: auto; }
+    </style>
+</head>
+<body class="bg-black">
+
+    <div id="canvas-container"></div>
+
+    <div id="ui-layer" class="flex flex-col justify-between p-6">
+        <div class="flex justify-between items-start">
+            <div class="bg-black/60 border-2 border-yellow-400 p-3 rounded-lg text-white">
+                <p class="text-[10px] uppercase font-bold text-yellow-400">Junior Captain</p>
+                <p id="pilot-name" class="text-lg font-mono tracking-widest">SON'S NAME</p>
+            </div>
+            <div class="bg-black/60 border-2 border-blue-400 p-3 rounded-lg text-white text-right">
+                <p class="text-[10px] uppercase font-bold text-blue-400">Altitude</p>
+                <p id="alt-display" class="text-lg font-mono">0000 FT</p>
+            </div>
+        </div>
+
+        <div class="flex justify-between items-end mb-8">
+            <button id="permission-btn" class="interactive bg-red-600 text-white font-bold py-4 px-6 rounded-full border-4 border-red-800 shadow-lg active:scale-95">
+                START ENGINES
+            </button>
+            
+            <div class="bg-black/40 p-4 rounded-xl border border-white/20 backdrop-blur-md">
+                <p class="text-white text-[10px] text-center mb-1">TILT PHONE TO STEER</p>
+                <div class="w-24 h-1 bg-gray-700 rounded-full">
+                    <div id="horizon-bar" class="w-1/2 h-full bg-green-400 transition-all"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- 3D Scene Setup ---
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x87CEEB); // Sky Blue
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+        // Lighting
+        const light = new THREE.DirectionalLight(0xffffff, 1);
+        light.position.set(5, 10, 7.5).normalize();
+        scene.add(light);
+        scene.add(new THREE.AmbientLight(0x404040));
+
+        // The "City" (Simple Procedural Blocks)
+        const cityGroup = new THREE.Group();
+        for (let i = 0; i < 100; i++) {
+            const h = Math.random() * 5 + 2;
+            const geometry = new THREE.BoxGeometry(2, h, 2);
+            const material = new THREE.MeshPhongMaterial({ color: 0x555555 });
+            const building = new THREE.Mesh(geometry, material);
+            building.position.set(Math.random() * 100 - 50, h/2, Math.random() * -200);
+            cityGroup.add(building);
+        }
+        scene.add(cityGroup);
+
+        // The Concorde (Basic Shape Prototype)
+        const jetGroup = new THREE.Group();
+        const fuselage = new THREE.Mesh(new THREE.ConeGeometry(0.5, 5, 8), new THREE.MeshPhongMaterial({color: 0xffffff}));
+        fuselage.rotation.x = Math.PI / 2;
+        jetGroup.add(fuselage);
+        
+        const wings = new THREE.Mesh(new THREE.BoxGeometry(4, 0.1, 2), new THREE.MeshPhongMaterial({color: 0xffffff}));
+        wings.position.z = 1;
+        jetGroup.add(wings);
+
+        jetGroup.position.y = 5;
+        scene.add(jetGroup);
+        camera.position.set(0, 8, 10);
+        camera.lookAt(jetGroup.position);
+
+        // --- Flight Logic ---
+        let speed = 0.2;
+        let rotationTarget = { x: 0, z: 0 };
+
+        function animate() {
+            requestAnimationFrame(animate);
+            
+            // Move city toward us (Infinite flight feel)
+            cityGroup.children.forEach(b => {
+                b.position.z += speed;
+                if (b.position.z > 20) b.position.z = -180;
+            });
+
+            // Smoothly tilt the jet
+            jetGroup.rotation.z = THREE.MathUtils.lerp(jetGroup.rotation.z, rotationTarget.z, 0.1);
+            jetGroup.rotation.x = THREE.MathUtils.lerp(jetGroup.rotation.x, rotationTarget.x, 0.1);
+            
+            // Side movement based on tilt
+            jetGroup.position.x -= jetGroup.rotation.z * 0.5;
+            
+            document.getElementById('alt-display').innerText = Math.floor(jetGroup.position.y * 100) + " FT";
+            
+            renderer.render(scene, camera);
+        }
+
+        // --- iPhone Motion Controls ---
+        const btn = document.getElementById('permission-btn');
+        btn.addEventListener('click', () => {
+            if (typeof DeviceOrientationEvent.requestPermission === 'function') {
+                DeviceOrientationEvent.requestPermission()
+                    .then(permissionState => {
+                        if (permissionState === 'granted') {
+                            window.addEventListener('deviceorientation', handleMotion);
+                            btn.style.display = 'none';
+                            if(navigator.vibrate) navigator.vibrate(200);
+                        }
+                    })
+                    .catch(console.error);
+            } else {
+                // For non-iOS or older devices
+                window.addEventListener('deviceorientation', handleMotion);
+                btn.style.display = 'none';
+            }
+        });
+
+        function handleMotion(event) {
+            // Gamma is left/right tilt
+            rotationTarget.z = (event.gamma / 45); 
+            // Beta is forward/backward tilt
+            rotationTarget.x = ((event.beta - 45) / 45);
+        }
+
+        animate();
+    </script>
+</body>
+</html>
