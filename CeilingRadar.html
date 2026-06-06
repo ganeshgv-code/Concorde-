@@ -1,0 +1,983 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Ceiling Radar — Planes Flying Above You</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  html, body { height: 100%; }
+  body {
+    margin: 0; overflow: hidden; touch-action: none;
+    background: radial-gradient(ellipse at 50% 28%, #0c1638 0%, #050a1e 55%, #000 100%);
+    font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+    color: #e8f0ff;
+  }
+  .interactive { pointer-events: auto; }
+  ::-webkit-scrollbar { width: 6px; }
+  ::-webkit-scrollbar-thumb { background: rgba(140,180,255,0.35); border-radius: 3px; }
+
+  #stars span {
+    position: absolute; background: #fff; border-radius: 50%;
+    animation: twinkle 5s ease-in-out infinite;
+  }
+  @keyframes twinkle { 0%, 100% { opacity: .15 } 50% { opacity: .9 } }
+
+  #sky-plot {
+    position: relative; border-radius: 50%;
+    background: radial-gradient(circle at 50% 50%, rgba(50,85,165,0.35) 0%, rgba(12,22,55,0.65) 65%, rgba(4,8,22,0.92) 100%);
+    border: 1px solid rgba(160,200,255,0.45);
+    box-shadow: 0 0 70px rgba(90,150,255,0.18) inset, 0 0 40px rgba(70,130,255,0.12);
+  }
+  .elevation-ring {
+    position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    border: 1px dashed rgba(130,175,255,0.28); border-radius: 50%;
+  }
+  .elevation-ring-label {
+    position: absolute; font-size: 9px; color: rgba(170,205,255,0.55);
+    background: rgba(4,9,26,0.55); padding: 0 4px; border-radius: 4px; white-space: nowrap;
+  }
+  .compass-label {
+    position: absolute; transform: translate(-50%, -50%);
+    font-weight: 800; letter-spacing: 0.04em; color: rgba(200,222,255,0.85);
+    text-shadow: 0 0 10px rgba(110,170,255,0.6);
+  }
+  .zenith-mark {
+    position: absolute; top: 50%; left: 50%; width: 8px; height: 8px; margin: -4px;
+    border-radius: 50%; background: #fff; box-shadow: 0 0 16px 5px rgba(255,255,255,0.55);
+  }
+  .zenith-label {
+    position: absolute; top: 50%; left: 50%; transform: translate(-50%, 6px);
+    font-size: 9px; letter-spacing: 0.15em; color: rgba(255,255,255,0.5); text-transform: uppercase;
+  }
+  .aircraft-marker {
+    position: absolute; width: 38px; height: 38px; margin: -19px;
+    display: flex; align-items: center; justify-content: center;
+    transition: left 1s linear, top 1s linear, opacity 0.6s ease;
+    cursor: pointer;
+  }
+  .aircraft-marker .plane-icon {
+    width: 22px; height: 22px; color: #bfe3ff;
+    filter: drop-shadow(0 0 6px rgba(120,195,255,0.85));
+    transition: transform 1s linear;
+  }
+  .aircraft-marker.is-overhead .plane-icon {
+    color: #ffe27a; filter: drop-shadow(0 0 12px rgba(255,222,130,0.95));
+    width: 26px; height: 26px;
+  }
+  .aircraft-marker .pulse {
+    position: absolute; inset: 0; border-radius: 50%;
+    border: 1px solid rgba(140,200,255,0.4); animation: pulse 2.4s ease-out infinite;
+  }
+  @keyframes pulse { 0% { transform: scale(0.4); opacity: .8 } 100% { transform: scale(1.6); opacity: 0 } }
+  .aircraft-label {
+    position: absolute; top: 100%; left: 50%; transform: translateX(-50%);
+    margin-top: 3px; white-space: nowrap; font-size: 10px; line-height: 1.25;
+    padding: 1px 6px; border-radius: 6px; text-align: center;
+    background: rgba(6,12,34,0.72); border: 1px solid rgba(140,185,255,0.28); color: #dceaff;
+  }
+  .aircraft-marker.is-overhead .aircraft-label {
+    background: rgba(50,38,8,0.75); border-color: rgba(255,222,130,0.55); color: #ffeec2; font-weight: 700;
+  }
+  .glass {
+    background: rgba(8,14,36,0.62); backdrop-filter: blur(10px);
+    border: 1px solid rgba(140,180,255,0.2);
+  }
+  .compass-mini {
+    width: 64px; height: 64px; border-radius: 50%; position: relative;
+    border: 2px solid rgba(160,200,255,0.5);
+    background: radial-gradient(circle, rgba(40,70,140,0.4), rgba(8,14,34,0.8));
+  }
+  .compass-mini .needle {
+    position: absolute; left: 50%; top: 50%; width: 2px; height: 26px;
+    background: linear-gradient(to top, rgba(255,120,120,0.9), rgba(255,255,255,0.95));
+    transform-origin: bottom center; margin-left: -1px; margin-top: -26px; border-radius: 2px;
+  }
+  .dir-btn { transition: background 0.15s ease, transform 0.1s ease; }
+  .dir-btn.active { background: rgba(120,180,255,0.35) !important; transform: scale(1.08); }
+  input[type="range"] { accent-color: #7db8ff; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+
+<div id="stars" class="fixed inset-0 z-0 pointer-events-none"></div>
+
+<!-- ============ SETUP / SETTINGS OVERLAY ============ -->
+<div id="setup-overlay" class="interactive fixed inset-0 z-40 overflow-y-auto">
+  <div class="min-h-full flex items-start sm:items-center justify-center p-4 py-8">
+    <div class="w-full max-w-md glass rounded-2xl p-5 sm:p-6 space-y-5">
+      <div>
+        <p class="text-[10px] uppercase tracking-[0.25em] text-blue-300 font-bold">Ceiling Radar</p>
+        <h1 class="text-xl font-bold text-white mt-1">Planes flying above your house, projected on your ceiling</h1>
+        <p class="text-xs text-slate-300 mt-1.5 leading-relaxed">Set this up once. Then prop your phone, tablet, or ceiling projector face-up, lie back, and watch real aircraft glide overhead — with airline, plane type, speed, and altitude shown live.</p>
+      </div>
+
+      <!-- Step 1: Location -->
+      <div class="space-y-2">
+        <p class="text-xs font-bold uppercase tracking-wider text-blue-300">① Where is your bed?</p>
+        <button id="btn-use-location" class="w-full bg-blue-600/80 hover:bg-blue-500 text-white text-sm font-semibold py-2.5 rounded-lg border border-blue-400/40">📍 Use my current location</button>
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="text-[10px] text-slate-400 uppercase">Latitude</label>
+            <input id="input-lat" type="number" step="any" placeholder="e.g. 40.7128" class="w-full bg-black/40 border border-white/15 rounded-lg px-2.5 py-1.5 text-sm text-white outline-none focus:border-blue-400">
+          </div>
+          <div>
+            <label class="text-[10px] text-slate-400 uppercase">Longitude</label>
+            <input id="input-lon" type="number" step="any" placeholder="e.g. -74.0060" class="w-full bg-black/40 border border-white/15 rounded-lg px-2.5 py-1.5 text-sm text-white outline-none focus:border-blue-400">
+          </div>
+        </div>
+        <p id="location-status" class="text-[11px] text-slate-400 min-h-[1.2em]"></p>
+      </div>
+
+      <!-- Step 2: Radius -->
+      <div class="space-y-2">
+        <p class="text-xs font-bold uppercase tracking-wider text-blue-300">② How wide a radius?</p>
+        <div class="flex items-center gap-3">
+          <input id="input-radius" type="range" min="1" max="15" step="0.5" value="2" class="flex-1">
+          <span id="radius-readout" class="text-sm font-mono w-24 text-right">2.0 miles</span>
+        </div>
+        <p class="text-[11px] text-slate-400">Aircraft within this distance of your house will be tracked. Start with ~2 miles for "directly overhead" only; widen it to catch more traffic.</p>
+      </div>
+
+      <!-- Step 3: Orientation calibration -->
+      <div class="space-y-2">
+        <p class="text-xs font-bold uppercase tracking-wider text-blue-300">③ Which way will the TOP of your screen point?</p>
+        <p class="text-[11px] text-slate-400 leading-relaxed">Place your device (or point your projector) exactly where it will sit while you watch — face up, in its final resting position. Then tell us which compass direction the <b>top edge</b> of the screen faces, so the sky on screen lines up with the real sky.</p>
+        <div class="flex items-center gap-4">
+          <div class="compass-mini shrink-0" id="compass-preview"><div class="needle"></div>
+            <span class="absolute left-1/2 -translate-x-1/2 -top-0.5 text-[9px] font-bold text-blue-200">N</span>
+          </div>
+          <div class="flex-1 grid grid-cols-4 gap-1">
+            <button data-deg="315" class="dir-btn rounded-md bg-white/5 hover:bg-white/10 text-xs py-1.5">NW</button>
+            <button data-deg="0" class="dir-btn rounded-md bg-white/5 hover:bg-white/10 text-xs py-1.5">N</button>
+            <button data-deg="45" class="dir-btn rounded-md bg-white/5 hover:bg-white/10 text-xs py-1.5">NE</button>
+            <button data-deg="270" class="dir-btn rounded-md bg-white/5 hover:bg-white/10 text-xs py-1.5">W</button>
+            <span class="flex items-center justify-center text-[9px] text-slate-500 uppercase">top of<br>screen</span>
+            <button data-deg="90" class="dir-btn rounded-md bg-white/5 hover:bg-white/10 text-xs py-1.5">E</button>
+            <button data-deg="225" class="dir-btn rounded-md bg-white/5 hover:bg-white/10 text-xs py-1.5">SW</button>
+            <button data-deg="180" class="dir-btn rounded-md bg-white/5 hover:bg-white/10 text-xs py-1.5">S</button>
+            <button data-deg="135" class="dir-btn rounded-md bg-white/5 hover:bg-white/10 text-xs py-1.5">SE</button>
+          </div>
+        </div>
+        <div class="flex items-center gap-3">
+          <input id="input-calibration" type="range" min="0" max="359" step="1" value="0" class="flex-1">
+          <span id="calibration-readout" class="text-sm font-mono w-28 text-right">0° (North)</span>
+        </div>
+        <button id="btn-use-compass" class="w-full bg-white/5 hover:bg-white/10 text-slate-200 text-xs font-semibold py-2 rounded-lg border border-white/10">🧭 Try reading it from my device's compass now</button>
+        <p id="compass-status" class="text-[11px] text-slate-400 min-h-[1.2em]"></p>
+      </div>
+
+      <!-- Step 4: Display options -->
+      <div class="space-y-2">
+        <p class="text-xs font-bold uppercase tracking-wider text-blue-300">④ Display options</p>
+        <div class="flex items-center justify-between bg-black/30 rounded-lg px-3 py-2 border border-white/10">
+          <div>
+            <p class="text-sm">Mirror image</p>
+            <p class="text-[10px] text-slate-400">Turn on if you're projecting upward and the picture looks reversed on the ceiling.</p>
+          </div>
+          <input id="input-mirror" type="checkbox" class="w-5 h-5 accent-blue-500">
+        </div>
+        <div class="flex items-center justify-between bg-black/30 rounded-lg px-3 py-2 border border-white/10">
+          <p class="text-sm">Units</p>
+          <select id="input-units" class="bg-black/40 border border-white/15 rounded-lg px-2 py-1 text-sm outline-none">
+            <option value="imperial">mph · ft · mi</option>
+            <option value="metric">km/h · m · km</option>
+            <option value="aviation">knots · ft · NM</option>
+          </select>
+        </div>
+      </div>
+
+      <button id="btn-launch" class="w-full bg-yellow-400 hover:bg-yellow-300 text-black font-extrabold text-sm py-3 rounded-xl shadow-lg shadow-yellow-500/20">🛏️ Lie back &amp; watch the sky</button>
+      <p class="text-[10px] text-center text-slate-500">Live positions courtesy of community ADS-B networks (airplanes.live / adsb.fi / adsb.lol / adsb.one). Settings are saved on this device only.</p>
+    </div>
+  </div>
+</div>
+
+<!-- ============ MAIN APP ============ -->
+<div id="app" class="hidden fixed inset-0 z-10">
+
+  <!-- status bar -->
+  <div class="interactive absolute top-0 inset-x-0 z-20 flex items-start justify-between gap-2 p-3 sm:p-4">
+    <div class="glass rounded-xl px-3 py-2 text-[11px] sm:text-xs leading-tight">
+      <p class="text-blue-300 font-bold uppercase tracking-wider text-[9px]">Watching the sky above</p>
+      <p id="status-location">—</p>
+      <p class="text-slate-400" id="status-meta">scanning…</p>
+    </div>
+    <div class="flex flex-col items-end gap-2">
+      <button id="btn-settings" class="glass rounded-full w-9 h-9 flex items-center justify-center text-lg">⚙️</button>
+      <div id="status-clock" class="glass rounded-xl px-3 py-1.5 text-xs font-mono text-slate-200">--:--:--</div>
+    </div>
+  </div>
+
+  <!-- sky plot -->
+  <div class="absolute inset-0 flex items-center justify-center px-4 pt-24 pb-44 sm:pb-36">
+    <div id="sky-plot-wrap" class="relative w-full h-full max-w-[640px] max-h-[640px] aspect-square mx-auto">
+      <div id="sky-plot" class="absolute inset-0"></div>
+    </div>
+  </div>
+
+  <!-- overhead-now card -->
+  <div class="interactive absolute bottom-0 inset-x-0 z-20 p-3 sm:p-4 flex justify-center">
+    <div id="overhead-card" class="glass rounded-2xl p-4 w-full max-w-xl">
+      <p class="text-[10px] uppercase tracking-[0.2em] text-yellow-300 font-bold">✈ Directly overhead right now</p>
+      <div id="overhead-body" class="mt-1">
+        <p class="text-slate-300 text-sm">No aircraft is overhead at the moment — watching for the next one…</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- tap-for-detail panel -->
+  <div id="detail-panel" class="hidden interactive fixed inset-0 z-30 flex items-end sm:items-center justify-center p-4 bg-black/50">
+    <div class="glass rounded-2xl p-5 w-full max-w-sm relative">
+      <button id="btn-detail-close" class="absolute top-3 right-3 text-slate-400 hover:text-white text-lg leading-none">✕</button>
+      <div id="detail-body"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  // ======================================================================
+  // Reference data: ICAO airline & aircraft-type lookups (used as a
+  // fallback whenever the live feed doesn't already supply a friendly
+  // name in `ownOp` / `desc`).
+  // ======================================================================
+  const AIRLINES = {
+    AAL:'American Airlines', DAL:'Delta Air Lines', UAL:'United Airlines', SWA:'Southwest Airlines',
+    JBU:'JetBlue Airways', ASA:'Alaska Airlines', HAL:'Hawaiian Airlines', NKS:'Spirit Airlines',
+    FFT:'Frontier Airlines', AAY:'Allegiant Air', SKW:'SkyWest Airlines', RPA:'Republic Airways',
+    ENY:'Envoy Air', EDV:'Endeavor Air', JIA:'PSA Airlines', QXE:'Horizon Air', GJS:'GoJet Airlines',
+    ASH:'Mesa Airlines', UPS:'UPS Airlines', FDX:'FedEx Express', GTI:'Atlas Air', ABX:'ABX Air',
+    CKS:'Kalitta Air', ATN:'Air Transport International',
+    ACA:'Air Canada', WJA:'WestJet', TSC:'Air Transat', POE:'Porter Airlines', ROU:'Air Canada Rouge', JZA:'Air Canada Jazz',
+    AMX:'Aeroméxico', VOI:'Volaris', VIV:'Viva Aerobus', CMP:'Copa Airlines', AVA:'Avianca',
+    LAN:'LATAM Airlines', TAM:'LATAM Brasil', GLO:'GOL Linhas Aéreas', AZU:'Azul Brazilian Airlines', ARG:'Aerolíneas Argentinas',
+    BAW:'British Airways', VIR:'Virgin Atlantic', EZY:'easyJet', RYR:'Ryanair', WZZ:'Wizz Air',
+    TOM:'TUI Airways', EXS:'Jet2.com', AFR:'Air France', KLM:'KLM Royal Dutch Airlines', DLH:'Lufthansa',
+    CLH:'Lufthansa CityLine', EWG:'Eurowings', CFG:'Condor', IBE:'Iberia', VLG:'Vueling',
+    AZA:'ITA Airways', SAS:'Scandinavian Airlines', NAX:'Norwegian Air Shuttle', TAP:'TAP Air Portugal',
+    FIN:'Finnair', AUA:'Austrian Airlines', SWR:'Swiss Intl Air Lines', BEL:'Brussels Airlines',
+    THY:'Turkish Airlines', PGT:'Pegasus Airlines', AFL:'Aeroflot', SBI:'S7 Airlines', LOT:'LOT Polish Airlines',
+    AEE:'Aegean Airlines', ICE:'Icelandair', ROT:'TAROM',
+    UAE:'Emirates', QTR:'Qatar Airways', ETD:'Etihad Airways', SVA:'Saudia', MEA:'Middle East Airlines',
+    ELY:'El Al', GFA:'Gulf Air', OMA:'Oman Air', KAC:'Kuwait Airways', RJA:'Royal Jordanian',
+    SAA:'South African Airways', ETH:'Ethiopian Airlines', KQA:'Kenya Airways', RAM:'Royal Air Maroc',
+    MSR:'EgyptAir', DAH:'Air Algérie',
+    CCA:'Air China', CES:'China Eastern Airlines', CSN:'China Southern Airlines', CXA:'Xiamen Airlines',
+    CHH:'Hainan Airlines', CPA:'Cathay Pacific', HDA:'Hong Kong Airlines', JAL:'Japan Airlines',
+    ANA:'All Nippon Airways', JJP:'Jetstar Japan', KAL:'Korean Air', AAR:'Asiana Airlines',
+    SIA:'Singapore Airlines', TGW:'Scoot', THA:'Thai Airways', MAS:'Malaysia Airlines', AXM:'AirAsia',
+    GIA:'Garuda Indonesia', PAL:'Philippine Airlines', CEB:'Cebu Pacific', VJC:'VietJet Air', HVN:'Vietnam Airlines',
+    QFA:'Qantas', JST:'Jetstar Airways', VOZ:'Virgin Australia', ANZ:'Air New Zealand', FJI:'Fiji Airways',
+    AIC:'Air India', IGO:'IndiGo', SEJ:'SpiceJet',
+    CLX:'Cargolux', GEC:'Lufthansa Cargo', BOX:'AeroLogic', NCA:'Nippon Cargo Airlines',
+    EJA:'NetJets', LXJ:'Flexjet'
+  };
+
+  const AIRCRAFT_TYPES = {
+    A19N:'Airbus A319neo', A20N:'Airbus A320neo', A21N:'Airbus A321neo',
+    A319:'Airbus A319', A320:'Airbus A320', A321:'Airbus A321',
+    A332:'Airbus A330-200', A333:'Airbus A330-300', A338:'Airbus A330-800', A339:'Airbus A330-900',
+    A342:'Airbus A340-200', A343:'Airbus A340-300', A345:'Airbus A340-500', A346:'Airbus A340-600',
+    A359:'Airbus A350-900', A35K:'Airbus A350-1000', A388:'Airbus A380-800',
+    B736:'Boeing 737-600', B737:'Boeing 737-700', B738:'Boeing 737-800', B739:'Boeing 737-900',
+    B37M:'Boeing 737 MAX 7', B38M:'Boeing 737 MAX 8', B39M:'Boeing 737 MAX 9', B3XM:'Boeing 737 MAX 10',
+    B752:'Boeing 757-200', B753:'Boeing 757-300',
+    B762:'Boeing 767-200', B763:'Boeing 767-300', B764:'Boeing 767-400',
+    B772:'Boeing 777-200', B773:'Boeing 777-300', B77L:'Boeing 777-200LR', B77W:'Boeing 777-300ER',
+    B788:'Boeing 787-8 Dreamliner', B789:'Boeing 787-9 Dreamliner', B78X:'Boeing 787-10 Dreamliner',
+    B741:'Boeing 747-100', B742:'Boeing 747-200', B743:'Boeing 747-300', B744:'Boeing 747-400', B748:'Boeing 747-8',
+    E135:'Embraer ERJ-135', E145:'Embraer ERJ-145', E170:'Embraer E170', E175:'Embraer E175',
+    E190:'Embraer E190', E195:'Embraer E195', E290:'Embraer E190-E2', E295:'Embraer E195-E2',
+    CRJ1:'Bombardier CRJ-100', CRJ2:'Bombardier CRJ-200', CRJ7:'Bombardier CRJ-700',
+    CRJ9:'Bombardier CRJ-900', CRJX:'Bombardier CRJ-1000',
+    DH8A:'De Havilland Dash 8-100', DH8B:'De Havilland Dash 8-200',
+    DH8C:'De Havilland Dash 8-300', DH8D:'De Havilland Dash 8 Q400',
+    AT43:'ATR 42', AT45:'ATR 42-500', AT72:'ATR 72', AT76:'ATR 72-600',
+    C172:'Cessna 172 Skyhawk', C152:'Cessna 152', C182:'Cessna 182 Skylane',
+    SR22:'Cirrus SR22', SR20:'Cirrus SR20', PA28:'Piper Cherokee/Archer', PA34:'Piper Seneca',
+    PA46:'Piper Malibu/Meridian', BE36:'Beechcraft Bonanza', BE9L:'Beechcraft King Air 90', BE20:'Beechcraft King Air 200',
+    GLF4:'Gulfstream IV', GLF5:'Gulfstream G550', GLF6:'Gulfstream G650', G280:'Gulfstream G280',
+    CL30:'Bombardier Challenger 300', CL35:'Bombardier Challenger 350', CL60:'Bombardier Challenger 600',
+    C56X:'Cessna Citation Excel', C68A:'Cessna Citation Latitude', C25C:'Cessna Citation CJ4',
+    F2TH:'Dassault Falcon 2000', F900:'Dassault Falcon 900', FA7X:'Dassault Falcon 7X',
+    LJ45:'Learjet 45', LJ60:'Learjet 60', PC12:'Pilatus PC-12',
+    H60:'Sikorsky Black Hawk', EC35:'Airbus H135', EC45:'Airbus H145', R44:'Robinson R44',
+    R66:'Robinson R66', AS50:'Airbus AS350', B06:'Bell 206', B407:'Bell 407',
+    C130:'Lockheed C-130 Hercules', C17:'Boeing C-17 Globemaster III', C5:'Lockheed C-5 Galaxy',
+    KC35:'Boeing KC-135 Stratotanker', KC46:'Boeing KC-46 Pegasus', E3TF:'Boeing E-3 Sentry (AWACS)',
+    F16:'F-16 Fighting Falcon', F18:'F/A-18 Hornet', F35:'F-35 Lightning II', B52:'B-52 Stratofortress'
+  };
+
+  // ======================================================================
+  // Constants & unit helpers
+  // ======================================================================
+  const NM_TO_FEET = 6076.12;
+  const NM_TO_METERS = 1852;
+  const KT_TO_MPH = 1.150779;
+  const KT_TO_KMH = 1.852;
+  const FT_TO_M = 0.3048;
+  const MI_TO_NM = 0.868976;
+  const KM_TO_NM = 0.539957;
+
+  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  function deg2rad(d) { return d * Math.PI / 180; }
+  function rad2deg(r) { return r * 180 / Math.PI; }
+  function norm360(d) { return ((d % 360) + 360) % 360; }
+
+  function compassWord(deg) {
+    const dirs = ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'];
+    return dirs[Math.round(norm360(deg) / 22.5) % 16];
+  }
+
+  function fmtSpeed(knots, units) {
+    if (knots == null) return '—';
+    if (units === 'metric') return Math.round(knots * KT_TO_KMH) + ' km/h';
+    if (units === 'aviation') return Math.round(knots) + ' kt';
+    return Math.round(knots * KT_TO_MPH) + ' mph';
+  }
+  function fmtAlt(feet, units) {
+    if (feet == null) return '—';
+    if (units === 'metric') return Math.round(feet * FT_TO_M).toLocaleString() + ' m';
+    return Math.round(feet).toLocaleString() + ' ft';
+  }
+  function fmtDist(nm, units) {
+    if (nm == null) return '—';
+    if (units === 'metric') return (nm * NM_TO_METERS / 1000).toFixed(1) + ' km';
+    if (units === 'aviation') return nm.toFixed(1) + ' NM';
+    return (nm * 1.150779).toFixed(1) + ' mi';
+  }
+  function fmtVRate(fpm, units) {
+    if (fpm == null) return null;
+    if (Math.abs(fpm) < 80) return 'level';
+    const word = fpm > 0 ? 'climbing' : 'descending';
+    if (units === 'metric') return word + ' ' + Math.round(Math.abs(fpm) * FT_TO_M) + ' m/min';
+    return word + ' ' + Math.round(Math.abs(fpm)).toLocaleString() + ' ft/min';
+  }
+
+  // ======================================================================
+  // Settings persistence
+  // ======================================================================
+  const SETTINGS_KEY = 'ceilingRadar.settings.v1';
+  const DEFAULT_SETTINGS = {
+    lat: null, lon: null, locationLabel: '',
+    radiusMiles: 2,
+    calibrationDeg: 0,
+    mirror: false,
+    units: 'imperial'
+  };
+  function loadSettings() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
+      return Object.assign({}, DEFAULT_SETTINGS, saved);
+    } catch (e) { return Object.assign({}, DEFAULT_SETTINGS); }
+  }
+  function saveSettings(s) {
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(s)); } catch (e) {}
+  }
+  let settings = loadSettings();
+
+  // ======================================================================
+  // Geometry: convert an aircraft's bearing+distance+altitude (relative
+  // to the viewer) into a position on the flattened "sky dome" plot,
+  // where the centre = straight up (zenith) and the rim = the horizon.
+  // ======================================================================
+  function elevationAngleDeg(altitudeFt, groundDistNm) {
+    const groundFt = Math.max(groundDistNm, 0.02) * NM_TO_FEET;
+    return rad2deg(Math.atan2(altitudeFt, groundFt));
+  }
+
+  // Maps a true compass bearing onto the on-screen angle, honouring the
+  // user's one-time orientation calibration and optional mirroring.
+  function displayAngle(compassDeg) {
+    let a = norm360(compassDeg - settings.calibrationDeg);
+    if (settings.mirror) a = norm360(360 - a);
+    return a;
+  }
+
+  function plotPosition(azimuthDeg, elevationDeg) {
+    const r = clamp((90 - elevationDeg) / 90, 0, 1);
+    const theta = deg2rad(displayAngle(azimuthDeg));
+    return {
+      xPct: 50 + r * 50 * Math.sin(theta),
+      yPct: 50 - r * 50 * Math.cos(theta),
+      r: r
+    };
+  }
+
+  // ======================================================================
+  // Live data sources — all are free, keyless, ADS-B Exchange-compatible
+  // mirrors. We try each in turn (and, if direct browser access is
+  // blocked by CORS, retry the same URL through a public CORS relay)
+  // and stick with whichever combination answers first.
+  // ======================================================================
+  const SOURCES = [
+    { name: 'airplanes.live', url: (lat, lon, nm) => `https://api.airplanes.live/v2/point/${lat}/${lon}/${nm}` },
+    { name: 'adsb.fi',        url: (lat, lon, nm) => `https://opendata.adsb.fi/api/v2/lat/${lat}/lon/${lon}/dist/${nm}` },
+    { name: 'adsb.lol',       url: (lat, lon, nm) => `https://api.adsb.lol/v2/point/${lat}/${lon}/${nm}` },
+    { name: 'adsb.one',       url: (lat, lon, nm) => `https://api.adsb.one/v2/point/${lat}/${lon}/${nm}` }
+  ];
+  const RELAYS = [
+    { name: 'direct', wrap: (u) => u },
+    { name: 'corsproxy.io', wrap: (u) => `https://corsproxy.io/?url=${encodeURIComponent(u)}` },
+    { name: 'allorigins', wrap: (u) => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}` }
+  ];
+  let lockedRoute = null; // { source, relay } once we find one that works
+
+  async function fetchJsonWithTimeout(url, ms) {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), ms);
+    try {
+      const res = await fetch(url, { signal: ctrl.signal, cache: 'no-store' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return await res.json();
+    } finally { clearTimeout(t); }
+  }
+
+  function extractAircraft(json) {
+    if (!json) return [];
+    if (Array.isArray(json.ac)) return json.ac;
+    if (Array.isArray(json.aircraft)) return json.aircraft;
+    if (Array.isArray(json.states)) return json.states; // OpenSky-style fallback (unused by default sources)
+    return [];
+  }
+
+  async function pullLiveAircraft(lat, lon, radiusMiles) {
+    const nm = Math.max(0.5, (radiusMiles * MI_TO_NM)).toFixed(1);
+    const tried = [];
+
+    async function attempt(source, relay) {
+      const raw = source.url(lat, lon, nm);
+      const wrapped = relay.wrap(raw);
+      const json = await fetchJsonWithTimeout(wrapped, 9000);
+      const ac = extractAircraft(json);
+      return ac;
+    }
+
+    // If we already know a route that works, use it first.
+    if (lockedRoute) {
+      try {
+        const ac = await attempt(lockedRoute.source, lockedRoute.relay);
+        return { ac, routeName: lockedRoute.source.name + (lockedRoute.relay.name === 'direct' ? '' : ' via ' + lockedRoute.relay.name) };
+      } catch (e) {
+        tried.push(lockedRoute.source.name + '/' + lockedRoute.relay.name);
+        lockedRoute = null; // fall through and re-discover a working route
+      }
+    }
+
+    for (const relay of RELAYS) {
+      for (const source of SOURCES) {
+        try {
+          const ac = await attempt(source, relay);
+          lockedRoute = { source, relay };
+          return { ac, routeName: source.name + (relay.name === 'direct' ? '' : ' via ' + relay.name) };
+        } catch (e) {
+          tried.push(source.name + '/' + relay.name);
+        }
+      }
+    }
+    throw new Error('All live data sources failed (' + tried.join(', ') + ')');
+  }
+
+  // ======================================================================
+  // Aircraft tracking — we keep a small live model per aircraft and
+  // dead-reckon its position every second between API polls (using its
+  // last known speed, track and climb rate) so the projection on screen
+  // glides smoothly rather than jumping every ~12 seconds.
+  // ======================================================================
+  const tracked = new Map(); // hex -> state
+
+  function callsignAirline(flight) {
+    if (!flight) return null;
+    const code = flight.trim().slice(0, 3).toUpperCase();
+    return AIRLINES[code] || null;
+  }
+  function tidy(s) {
+    if (!s) return null;
+    s = ('' + s).trim();
+    return s.length ? s : null;
+  }
+  function titleCase(s) {
+    return s.replace(/\w\S*/g, (t) => t[0].toUpperCase() + t.slice(1).toLowerCase());
+  }
+
+  function describeAircraft(ac) {
+    const flight = tidy(ac.flight);
+    const reg = tidy(ac.r);
+    const typeCode = tidy(ac.t);
+    const typeName = tidy(ac.desc) || (typeCode && AIRCRAFT_TYPES[typeCode]) || typeCode || 'Unknown aircraft type';
+    let airline = tidy(ac.ownOp);
+    if (airline) airline = titleCase(airline);
+    if (!airline) airline = callsignAirline(flight);
+    if (!airline) airline = flight ? 'Operator: ' + flight.slice(0, 3).toUpperCase() : 'Unknown operator';
+    return { flight: flight || reg || ac.hex.toUpperCase(), reg, typeCode, typeName, airline };
+  }
+
+  function ingestSnapshot(list, nowMs) {
+    const seen = new Set();
+    for (const ac of list) {
+      if (!ac || !ac.hex) continue;
+      if (typeof ac.lat !== 'number' || typeof ac.lon !== 'number') continue;
+      if (typeof ac.alt_baro !== 'number') continue; // skip aircraft "on ground" / unknown altitude
+      const hex = ac.hex.toLowerCase();
+      seen.add(hex);
+
+      const dst = (typeof ac.dst === 'number') ? ac.dst : null;
+      const dir = (typeof ac.dir === 'number') ? ac.dir : null;
+      if (dst == null || dir == null) continue;
+
+      const info = describeAircraft(ac);
+      const fixNorth = dst * Math.cos(deg2rad(dir));
+      const fixEast  = dst * Math.sin(deg2rad(dir));
+
+      const prev = tracked.get(hex);
+      tracked.set(hex, {
+        hex, info,
+        fixTimeMs: nowMs,
+        fixNorth, fixEast,
+        altFt: ac.alt_baro,
+        gsKt: (typeof ac.gs === 'number') ? ac.gs : 0,
+        trackDeg: (typeof ac.track === 'number') ? ac.track : (prev ? prev.trackDeg : 0),
+        vRateFpm: (typeof ac.baro_rate === 'number') ? ac.baro_rate : 0,
+        squawk: tidy(ac.squawk),
+        firstSeenMs: prev ? prev.firstSeenMs : nowMs,
+        el: null, el_doc: null
+      });
+    }
+    // Drop aircraft that have left the query radius / lost signal.
+    for (const hex of Array.from(tracked.keys())) {
+      if (!seen.has(hex)) tracked.delete(hex);
+    }
+  }
+
+  // Dead-reckon a tracked aircraft's current bearing/distance/altitude.
+  function projectState(t, nowMs) {
+    const dtH = (nowMs - t.fixTimeMs) / 3_600_000;
+    const distNm = t.gsKt * dtH;
+    const trackRad = deg2rad(t.trackDeg);
+    const north = t.fixNorth + distNm * Math.cos(trackRad);
+    const east  = t.fixEast + distNm * Math.sin(trackRad);
+    const dstNm = Math.hypot(north, east);
+    const dirDeg = norm360(rad2deg(Math.atan2(east, north)));
+    const altFt = t.altFt + t.vRateFpm * ((nowMs - t.fixTimeMs) / 60000);
+    const elevDeg = elevationAngleDeg(altFt, dstNm);
+    return { dstNm, dirDeg, altFt, elevDeg };
+  }
+
+  // ======================================================================
+  // Sky-plot rendering (DOM-based: rings + compass + aircraft markers)
+  // ======================================================================
+  const PLANE_SVG =
+    '<svg viewBox="0 0 24 24" class="plane-icon" style="transform-origin:50% 50%"><path fill="currentColor" ' +
+    'd="M12 1.4c-.7 0-1.2.6-1.2 1.4v6.1L3.4 13c-.4.3-.6.7-.6 1.1v1c0 .4.3.7.8.6l6.9-2 .6 5.1-2.4 1.8c-.2.2-.4.5-.4.8v.8c0 .4.4.7.8.6l3-.9 3 .9c.4.1.8-.2.8-.6v-.8c0-.3-.1-.6-.4-.8l-2.4-1.8.6-5.1 6.9 2c.4.1.8-.2.8-.6v-1c0-.4-.2-.8-.6-1.1l-7.4-4.1V2.8c0-.8-.5-1.4-1.2-1.4z"/></svg>';
+
+  const skyPlot = document.getElementById('sky-plot');
+  const markerEls = new Map(); // hex -> { root, icon, label }
+
+  function buildStaticSkyChrome() {
+    skyPlot.innerHTML = '';
+
+    // Elevation rings at 0° (horizon / rim), 30°, 60° above the horizon.
+    [
+      { elev: 0,  label: 'horizon' },
+      { elev: 30, label: '30°' },
+      { elev: 60, label: '60°' }
+    ].forEach(({ elev, label }) => {
+      const r = clamp((90 - elev) / 90, 0, 1);
+      const ring = document.createElement('div');
+      ring.className = 'elevation-ring';
+      ring.style.width = (r * 100) + '%';
+      ring.style.height = (r * 100) + '%';
+      skyPlot.appendChild(ring);
+
+      const tag = document.createElement('div');
+      tag.className = 'elevation-ring-label';
+      tag.textContent = label;
+      tag.style.left = '50%';
+      tag.style.top = (50 - r * 50) + '%';
+      tag.style.transform = 'translate(6px, -50%)';
+      skyPlot.appendChild(tag);
+    });
+
+    // Zenith marker (straight overhead).
+    const zen = document.createElement('div');
+    zen.className = 'zenith-mark';
+    skyPlot.appendChild(zen);
+    const zenLabel = document.createElement('div');
+    zenLabel.className = 'zenith-label';
+    zenLabel.textContent = 'directly above you';
+    skyPlot.appendChild(zenLabel);
+
+    // Compass labels around the rim — angle depends on calibration + mirror.
+    [['N',0],['NE',45],['E',90],['SE',135],['S',180],['SW',225],['W',270],['NW',315]].forEach(([word, deg]) => {
+      const theta = deg2rad(displayAngle(deg));
+      const rr = 0.96;
+      const x = 50 + rr * 50 * Math.sin(theta);
+      const y = 50 - rr * 50 * Math.cos(theta);
+      const lab = document.createElement('div');
+      lab.className = 'compass-label';
+      lab.style.left = x + '%';
+      lab.style.top = y + '%';
+      lab.style.fontSize = (word.length === 1 ? '15px' : '11px');
+      lab.textContent = word;
+      skyPlot.appendChild(lab);
+    });
+  }
+
+  function ensureMarker(hex) {
+    let m = markerEls.get(hex);
+    if (m) return m;
+    const root = document.createElement('div');
+    root.className = 'aircraft-marker';
+    root.innerHTML = '<div class="pulse"></div>' + PLANE_SVG + '<div class="aircraft-label"></div>';
+    root.addEventListener('click', () => openDetail(hex));
+    skyPlot.appendChild(root);
+    m = {
+      root,
+      icon: root.querySelector('.plane-icon'),
+      label: root.querySelector('.aircraft-label')
+    };
+    markerEls.set(hex, m);
+    return m;
+  }
+
+  function removeOrphanMarkers() {
+    for (const [hex, m] of markerEls) {
+      if (!tracked.has(hex)) { m.root.remove(); markerEls.delete(hex); }
+    }
+  }
+
+  let overheadHex = null;
+
+  function renderFrame() {
+    const now = Date.now();
+    let best = null;
+
+    for (const [hex, t] of tracked) {
+      const proj = projectState(t, now);
+      t.el = proj; // cache for detail panel / overhead pick
+
+      const pos = plotPosition(proj.dirDeg, proj.elevDeg);
+      const m = ensureMarker(hex);
+      m.root.style.left = pos.xPct + '%';
+      m.root.style.top = pos.yPct + '%';
+      m.icon.style.transform = 'rotate(' + displayAngle(t.trackDeg) + 'deg)';
+      m.label.innerHTML = (t.info.flight || hex.toUpperCase()) + '<br>' + fmtAlt(proj.altFt, settings.units);
+
+      const onScreen = proj.elevDeg > -2; // small allowance for planes just dipping below the radius edge
+      m.root.style.opacity = onScreen ? '1' : '0';
+      m.root.style.pointerEvents = onScreen ? 'auto' : 'none';
+
+      if (proj.elevDeg > 15 && (!best || proj.elevDeg > best.el.elevDeg)) best = t;
+    }
+
+    removeOrphanMarkers();
+
+    overheadHex = best ? best.hex : null;
+    for (const [hex, m] of markerEls) m.root.classList.toggle('is-overhead', hex === overheadHex);
+
+    renderOverheadCard(best, now);
+    if (detailHex && tracked.has(detailHex)) renderDetail(tracked.get(detailHex));
+  }
+
+  function renderOverheadCard(best, nowMs) {
+    const body = document.getElementById('overhead-body');
+    if (!best) {
+      const count = tracked.size;
+      body.innerHTML = '<p class="text-slate-300 text-sm">' +
+        (count > 0
+          ? 'Nothing is straight overhead just yet — ' + count + ' aircraft tracked nearby. Keep watching…'
+          : 'No aircraft detected in range right now. The sky will fill in as soon as one enters your radius.') +
+        '</p>';
+      return;
+    }
+    const t = best, p = t.el, info = t.info;
+    const climb = fmtVRate(t.vRateFpm, settings.units);
+    body.innerHTML =
+      '<div class="flex items-center gap-3">' +
+        '<div class="text-3xl">✈️</div>' +
+        '<div class="min-w-0">' +
+          '<p class="text-base sm:text-lg font-extrabold text-white truncate">' + esc(info.airline) + '</p>' +
+          '<p class="text-xs text-slate-300 truncate">' + esc(info.typeName) + (info.flight ? ' · Flight ' + esc(info.flight) : '') + '</p>' +
+        '</div>' +
+      '</div>' +
+      '<div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3 text-center">' +
+        statTile('Altitude', fmtAlt(p.altFt, settings.units)) +
+        statTile('Speed', fmtSpeed(t.gsKt, settings.units)) +
+        statTile('Heading', Math.round(t.trackDeg) + '° ' + compassWord(t.trackDeg)) +
+        statTile('Look angle', Math.round(p.elevDeg) + '° above horizon') +
+      '</div>' +
+      '<p class="text-[11px] text-slate-400 mt-2">' +
+        Math.round(p.dstNm * 1.15078 * 10) / 10 + ' mi away, bearing ' + Math.round(p.dirDeg) + '° (' + compassWord(p.dirDeg) + ')' +
+        (climb ? ' · ' + climb : '') +
+        (info.reg ? ' · Registration ' + esc(info.reg) : '') +
+      '</p>';
+  }
+
+  function statTile(label, value) {
+    return '<div class="bg-black/30 rounded-lg py-1.5 px-1 border border-white/10">' +
+      '<p class="text-[9px] uppercase tracking-wider text-slate-400">' + label + '</p>' +
+      '<p class="text-sm font-bold text-white">' + value + '</p></div>';
+  }
+
+  function esc(s) {
+    return ('' + s).replace(/[&<>"']/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+  }
+
+  // ---- Tap-for-detail panel ----
+  let detailHex = null;
+  const detailPanel = document.getElementById('detail-panel');
+  function openDetail(hex) {
+    detailHex = hex;
+    const t = tracked.get(hex);
+    if (!t) return;
+    renderDetail(t);
+    detailPanel.classList.remove('hidden');
+  }
+  function renderDetail(t) {
+    const p = t.el || projectState(t, Date.now());
+    const info = t.info;
+    const climb = fmtVRate(t.vRateFpm, settings.units);
+    document.getElementById('detail-body').innerHTML =
+      '<p class="text-[10px] uppercase tracking-[0.2em] text-blue-300 font-bold">Aircraft detail</p>' +
+      '<p class="text-lg font-extrabold text-white mt-0.5">' + esc(info.airline) + '</p>' +
+      '<p class="text-sm text-slate-300">' + esc(info.typeName) + (info.typeCode ? ' (' + esc(info.typeCode) + ')' : '') + '</p>' +
+      '<div class="grid grid-cols-2 gap-2 mt-3">' +
+        statTile('Flight / callsign', esc(info.flight || '—')) +
+        statTile('Registration', esc(info.reg || '—')) +
+        statTile('Altitude', fmtAlt(p.altFt, settings.units)) +
+        statTile('Ground speed', fmtSpeed(t.gsKt, settings.units)) +
+        statTile('Heading', Math.round(t.trackDeg) + '° (' + compassWord(t.trackDeg) + ')') +
+        statTile('Distance', fmtDist(p.dstNm, settings.units)) +
+        statTile('Bearing from you', Math.round(p.dirDeg) + '° (' + compassWord(p.dirDeg) + ')') +
+        statTile('Look angle', Math.round(p.elevDeg) + '° above horizon') +
+      '</div>' +
+      (climb ? '<p class="text-xs text-slate-400 mt-2">Currently ' + climb + '.</p>' : '') +
+      (t.squawk ? '<p class="text-xs text-slate-500 mt-1">Squawk ' + esc(t.squawk) + ' · ICAO24 ' + t.hex.toUpperCase() + '</p>' : '<p class="text-xs text-slate-500 mt-1">ICAO24 ' + t.hex.toUpperCase() + '</p>');
+  }
+  document.getElementById('btn-detail-close').addEventListener('click', () => {
+    detailPanel.classList.add('hidden'); detailHex = null;
+  });
+  detailPanel.addEventListener('click', (e) => { if (e.target === detailPanel) { detailPanel.classList.add('hidden'); detailHex = null; } });
+
+  // ======================================================================
+  // Status bar
+  // ======================================================================
+  let lastPollOk = null;
+  let lastRouteName = '';
+  function renderStatusBar() {
+    document.getElementById('status-location').textContent =
+      (settings.locationLabel || (settings.lat != null ? settings.lat.toFixed(4) + ', ' + settings.lon.toFixed(4) : '—'));
+    const count = tracked.size;
+    let meta = settings.radiusMiles + ' mi radius · ' + count + ' aircraft tracked';
+    if (lastPollOk === false) meta = '⚠ live feed unreachable — retrying…';
+    else if (lastRouteName) meta += ' · via ' + lastRouteName;
+    document.getElementById('status-meta').textContent = meta;
+  }
+  function tickClock() {
+    document.getElementById('status-clock').textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  }
+
+  // ======================================================================
+  // Polling loop
+  // ======================================================================
+  let pollBusy = false;
+  async function pollOnce() {
+    if (pollBusy || settings.lat == null || settings.lon == null) return;
+    pollBusy = true;
+    try {
+      const { ac, routeName } = await pullLiveAircraft(settings.lat, settings.lon, settings.radiusMiles);
+      ingestSnapshot(ac, Date.now());
+      lastPollOk = true;
+      lastRouteName = routeName;
+    } catch (e) {
+      lastPollOk = false;
+      console.warn('[CeilingRadar] live data fetch failed:', e.message || e);
+    } finally {
+      pollBusy = false;
+      renderStatusBar();
+    }
+  }
+
+  let pollTimer = null, frameTimer = null, clockTimer = null;
+  function startLoops() {
+    stopLoops();
+    pollOnce();
+    pollTimer = setInterval(pollOnce, 12000);
+    frameTimer = setInterval(renderFrame, 1000);
+    clockTimer = setInterval(tickClock, 1000);
+    tickClock();
+  }
+  function stopLoops() {
+    if (pollTimer) clearInterval(pollTimer);
+    if (frameTimer) clearInterval(frameTimer);
+    if (clockTimer) clearInterval(clockTimer);
+    pollTimer = frameTimer = clockTimer = null;
+  }
+
+  // ======================================================================
+  // Starfield background (decorative)
+  // ======================================================================
+  function buildStars() {
+    const host = document.getElementById('stars');
+    host.innerHTML = '';
+    const n = 90;
+    for (let i = 0; i < n; i++) {
+      const s = document.createElement('span');
+      const size = Math.random() * 1.8 + 0.6;
+      s.style.width = size + 'px';
+      s.style.height = size + 'px';
+      s.style.left = (Math.random() * 100) + '%';
+      s.style.top = (Math.random() * 70) + '%';
+      s.style.animationDelay = (Math.random() * 5) + 's';
+      host.appendChild(s);
+    }
+  }
+
+  // ======================================================================
+  // Setup overlay wiring
+  // ======================================================================
+  const setupOverlay = document.getElementById('setup-overlay');
+  const appRoot = document.getElementById('app');
+  const elLat = document.getElementById('input-lat');
+  const elLon = document.getElementById('input-lon');
+  const elLocStatus = document.getElementById('location-status');
+  const elRadius = document.getElementById('input-radius');
+  const elRadiusOut = document.getElementById('radius-readout');
+  const elCalibration = document.getElementById('input-calibration');
+  const elCalibrationOut = document.getElementById('calibration-readout');
+  const elCompassPreview = document.querySelector('#compass-preview .needle');
+  const elCompassStatus = document.getElementById('compass-status');
+  const elMirror = document.getElementById('input-mirror');
+  const elUnits = document.getElementById('input-units');
+
+  function syncFormFromSettings() {
+    if (settings.lat != null) elLat.value = settings.lat;
+    if (settings.lon != null) elLon.value = settings.lon;
+    elRadius.value = settings.radiusMiles;
+    elRadiusOut.textContent = Number(settings.radiusMiles).toFixed(1) + ' miles';
+    elCalibration.value = settings.calibrationDeg;
+    updateCalibrationReadout();
+    elMirror.checked = !!settings.mirror;
+    elUnits.value = settings.units;
+  }
+
+  function updateCalibrationReadout() {
+    const d = Number(elCalibration.value);
+    elCalibrationOut.textContent = d + '° (' + compassWord(d) + ')';
+    elCompassPreview.style.transform = 'rotate(' + d + 'deg)';
+    document.querySelectorAll('.dir-btn').forEach((b) => {
+      b.classList.toggle('active', Number(b.dataset.deg) === d);
+    });
+  }
+
+  elRadius.addEventListener('input', () => { elRadiusOut.textContent = Number(elRadius.value).toFixed(1) + ' miles'; });
+  elCalibration.addEventListener('input', updateCalibrationReadout);
+  document.querySelectorAll('.dir-btn').forEach((b) => {
+    b.addEventListener('click', () => { elCalibration.value = b.dataset.deg; updateCalibrationReadout(); });
+  });
+
+  document.getElementById('btn-use-location').addEventListener('click', () => {
+    if (!navigator.geolocation) { elLocStatus.textContent = 'Geolocation is not available on this device — enter coordinates manually.'; return; }
+    elLocStatus.textContent = 'Locating you…';
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        elLat.value = pos.coords.latitude.toFixed(5);
+        elLon.value = pos.coords.longitude.toFixed(5);
+        elLocStatus.textContent = '✓ Got it — ' + pos.coords.latitude.toFixed(4) + ', ' + pos.coords.longitude.toFixed(4) +
+          (pos.coords.accuracy ? ' (±' + Math.round(pos.coords.accuracy) + ' m)' : '');
+      },
+      (err) => { elLocStatus.textContent = 'Could not get your location (' + err.message + '). Enter latitude/longitude manually.'; },
+      { enableHighAccuracy: true, timeout: 12000 }
+    );
+  });
+
+  document.getElementById('btn-use-compass').addEventListener('click', () => { requestCompassReading(elCompassStatus, (deg) => {
+    elCalibration.value = Math.round(deg);
+    updateCalibrationReadout();
+  }); });
+
+  function requestCompassReading(statusEl, onReading) {
+    statusEl.textContent = 'Reading compass — keep the device flat in its resting spot…';
+    let settled = false;
+    const finish = (msg, val) => {
+      if (settled) return; settled = true;
+      window.removeEventListener('deviceorientationabsolute', handler, true);
+      window.removeEventListener('deviceorientation', handler, true);
+      statusEl.textContent = msg;
+      if (val != null) onReading(val);
+    };
+    function handler(ev) {
+      let heading = null;
+      if (typeof ev.webkitCompassHeading === 'number' && !isNaN(ev.webkitCompassHeading)) {
+        heading = ev.webkitCompassHeading; // iOS: already "compass heading of the top edge"
+      } else if (ev.absolute && typeof ev.alpha === 'number') {
+        heading = norm360(360 - ev.alpha); // best-effort conversion for Android absolute orientation
+      }
+      if (heading != null) finish('✓ Captured ≈ ' + Math.round(heading) + '° — fine-tune below if it looks off (magnetometers can be thrown off lying flat near electronics).', heading);
+    }
+    const start = () => {
+      window.addEventListener('deviceorientationabsolute', handler, true);
+      window.addEventListener('deviceorientation', handler, true);
+      setTimeout(() => finish('Could not read a compass on this device/browser — please set it manually using the dial above.', null), 4000);
+    };
+    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+      DeviceOrientationEvent.requestPermission().then((state) => {
+        if (state === 'granted') start();
+        else statusEl.textContent = 'Permission denied — set the orientation manually using the dial above.';
+      }).catch(() => { statusEl.textContent = 'Permission request failed — set the orientation manually using the dial above.'; });
+    } else {
+      start();
+    }
+  }
+
+  document.getElementById('btn-launch').addEventListener('click', () => {
+    const lat = parseFloat(elLat.value), lon = parseFloat(elLon.value);
+    if (isNaN(lat) || isNaN(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+      elLocStatus.textContent = '⚠ Please provide a valid latitude (-90…90) and longitude (-180…180).';
+      return;
+    }
+    settings.lat = lat;
+    settings.lon = lon;
+    settings.locationLabel = lat.toFixed(4) + ', ' + lon.toFixed(4);
+    settings.radiusMiles = Number(elRadius.value);
+    settings.calibrationDeg = Number(elCalibration.value);
+    settings.mirror = !!elMirror.checked;
+    settings.units = elUnits.value;
+    saveSettings(settings);
+    launchApp();
+  });
+
+  document.getElementById('btn-settings').addEventListener('click', () => {
+    syncFormFromSettings();
+    setupOverlay.classList.remove('hidden');
+  });
+
+  function launchApp() {
+    setupOverlay.classList.add('hidden');
+    appRoot.classList.remove('hidden');
+    tracked.clear();
+    markerEls.forEach((m) => m.root.remove());
+    markerEls.clear();
+    buildStaticSkyChrome();
+    renderStatusBar();
+    startLoops();
+  }
+
+  // ======================================================================
+  // Boot
+  // ======================================================================
+  buildStars();
+  syncFormFromSettings();
+  if (settings.lat != null && settings.lon != null) {
+    // Returning user — go straight to the sky view; gear icon re-opens setup.
+    launchApp();
+  }
+  window.addEventListener('resize', () => { if (!appRoot.classList.contains('hidden')) buildStaticSkyChrome(); });
+})();
+</script>
+</body>
+</html>
